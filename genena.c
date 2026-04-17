@@ -7,15 +7,16 @@
 #include "resource.h"
 
 //------------------------------------------------------------------------------------------
-#define VERSION		"1.0"
+#define VERSION		"1.1"
 #define APPLICATION_TITLE	"Genena - Generazione combinazioni SuperEnalotto v."VERSION
 
 //------------------------------------------------------------------------------------------
 // prototipi
 //------------------------------------------------------------------------------------------
 DWORD WINAPI CombinaThread(LPVOID pParam);
-void combina(int starting, int k, int* out_str, int out_pos);
+void combina(int starting, int k, int* out_str, int out_pos, int maxconsec);
 int FileExist(char *filename);
+int CheckConsecutive(int* arr, int sizearr, int consecutivi);
 
 //------------------------------------------------------------------------------------------
 // globali
@@ -78,6 +79,14 @@ BOOL CALLBACK DlgProc(HWND hDlg, UINT wMessage, WPARAM wParam, LPARAM lParam)
 			}
 			SendDlgItemMessage(hDlg, IDC_COMBOFROM, CB_SETCURSEL, 0/*index*/, 0);
 
+			SendDlgItemMessage(hDlg, IDC_COMBOCONSEC, CB_ADDSTRING, 0, (long)"Nessuna rimozione");
+			for (i = 1; i <= 4; i++)
+			{
+				sprintf(str, "Rimozione con almeno %i consecutivi", i+1);
+				SendDlgItemMessage(hDlg, IDC_COMBOCONSEC, CB_ADDSTRING, 0, (long)str);
+			}
+			SendDlgItemMessage(hDlg, IDC_COMBOCONSEC, CB_SETCURSEL, 0/*index*/, 0);
+
 			SetDlgItemText(hDlg, IDC_EDTOUTFILE, "C:\\PROVA\\GENERATO.TXT");
 			SetDlgItemText(ghDlg, IDC_TEXTPROGRESS, "");
 
@@ -139,12 +148,16 @@ DWORD WINAPI CombinaThread(LPVOID pParam)
 	int to;
 	int idx;
 	int chk;
+	int consec;
+	int maxconsecutive;
 	int cancel;
 
 	char outfilename[512];
 
 	idx = SendDlgItemMessage(ghDlg, IDC_COMBOFROM, CB_GETCURSEL, 0, 0);
 	chk = SendDlgItemMessage(ghDlg, IDC_CHKEND, BM_GETCHECK, 0, 0);
+	consec = SendDlgItemMessage(ghDlg, IDC_COMBOCONSEC, CB_GETCURSEL, 0, 0);
+
 	if (idx == 0)	// se selezionato "tutti"
 	{
 		from = 1; 
@@ -159,8 +172,14 @@ DWORD WINAPI CombinaThread(LPVOID pParam)
 			to = 85;
 	}
 
+	if (consec > 0)	// se selezionato "rimozione con almeno N consecutivi"
+		maxconsecutive = consec + 1;
+	else
+		maxconsecutive = 0;		// disabilita controllo consecutivi
+
 	// disabilita bottoni
 	EnableWindow(GetDlgItem(ghDlg, IDC_COMBOFROM), FALSE);
+	EnableWindow(GetDlgItem(ghDlg, IDC_COMBOCONSEC), FALSE);
 	EnableWindow(GetDlgItem(ghDlg, IDC_CHKEND), FALSE);
 	EnableWindow(GetDlgItem(ghDlg, IDC_EDTOUTFILE), FALSE);
 	EnableWindow(GetDlgItem(ghDlg, IDC_BTNEXIT), FALSE);
@@ -200,7 +219,7 @@ DWORD WINAPI CombinaThread(LPVOID pParam)
 			for (starting = from; starting <= to; starting++)
 			{
 				comodo[0] = starting;
-				combina(starting + 1, 5, comodo, 1);
+				combina(starting + 1, 5, comodo, 1, maxconsecutive);
 
 				if (gstopthread)	// se richiesto stop usciamo dal ciclo
 					break;
@@ -216,6 +235,7 @@ DWORD WINAPI CombinaThread(LPVOID pParam)
 
 	// riabilita bottoni
 	EnableWindow(GetDlgItem(ghDlg, IDC_COMBOFROM), TRUE);
+	EnableWindow(GetDlgItem(ghDlg, IDC_COMBOCONSEC), TRUE);
 	EnableWindow(GetDlgItem(ghDlg, IDC_CHKEND), TRUE);
 	EnableWindow(GetDlgItem(ghDlg, IDC_EDTOUTFILE), TRUE);
 	EnableWindow(GetDlgItem(ghDlg, IDC_BTNEXIT), TRUE);
@@ -230,7 +250,7 @@ DWORD WINAPI CombinaThread(LPVOID pParam)
 //------------------------------------------------------------------------------------------
 // combina
 //------------------------------------------------------------------------------------------
-void combina(int starting, int k, int* out, int out_pos)
+void combina(int starting, int k, int* out, int out_pos, int maxconsec)
 {
 	int i;
 
@@ -239,12 +259,16 @@ void combina(int starting, int k, int* out, int out_pos)
 		out[out_pos] = i;
 		if (k > 1)
 		{
-			combina(i + 1, (k - 1), out, (out_pos + 1));
+			combina(i + 1, (k - 1), out, (out_pos + 1), maxconsec);
 		}
 		else
 		{
-			gcnt++;
-			fprintf(gfpout, "%i;%i;%i;%i;%i;%i\n", out[0], out[1], out[2], out[3], out[4], out[5]);
+			// se controllo consecutivi disabilitato o se la combinazione non contiene almeno 'maxconsec' numeri consecutivi allora stampo la combinazione
+			if ((maxconsec <= 0) || (!CheckConsecutive(out, 6, maxconsec)))	
+			{
+				gcnt++;
+				fprintf(gfpout, "%i;%i;%i;%i;%i;%i\n", out[0], out[1], out[2], out[3], out[4], out[5]);
+			}
 		}
 
 		if (gstopthread)
@@ -263,4 +287,33 @@ int FileExist(char *filename)
 		return FALSE;
 	fclose(fp);
 	return TRUE;
+}
+
+//------------------------------------------------------------------------------------------
+// CheckConsecutive
+// ritorna 1 se l'array ordinato contiene almeno 'consecutivi' numeri in sequenza
+//------------------------------------------------------------------------------------------
+int CheckConsecutive(int *arr, int sizearr, int consecutivi) 
+{
+	int cnt;
+
+	// Se viene richiesto 1 o meno, tecnicamente ogni numero è "consecutivo" a se stesso
+	if (consecutivi <= 1) return 1;
+	if (consecutivi > sizearr) return 0;
+
+	cnt = 1;
+
+	for (int i = 1; i < sizearr; i++) 
+	{
+		// Poiché l'array è ordinato, controlliamo se il salto è esattamente di 1
+		if (arr[i] == arr[i - 1] + 1) 
+			cnt++;
+		else if (arr[i] != arr[i - 1]) 
+			cnt = 1;		// Reset se i numeri non sono uguali (gestisce eventuali duplicati)
+
+		if (cnt >= consecutivi) 
+			return 1;
+	}
+
+	return 0;
 }
